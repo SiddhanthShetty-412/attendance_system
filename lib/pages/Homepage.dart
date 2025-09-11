@@ -1,10 +1,13 @@
 import 'dart:ui';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:geofence_attendance/pages/geofence_setup_page.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:geofence_attendance/pages/employee_list_page.dart';
 import 'package:geofence_attendance/pages/attendance_dashboard_page.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class HomeScreenWidget extends StatefulWidget {
   const HomeScreenWidget({super.key});
@@ -21,6 +24,13 @@ class _HomeScreenWidgetState extends State<HomeScreenWidget>
   late TabController _tabBarController;
   final scaffoldKey = GlobalKey<ScaffoldState>();
 
+  // Organization setup variables - Fixed null safety
+  String organizationName = '';
+  String? organizationLogoPath;
+  bool isOrganizationSetup = false;
+  final ImagePicker _picker = ImagePicker();
+  final TextEditingController _orgNameController = TextEditingController();
+
   @override
   void initState() {
     super.initState();
@@ -29,16 +39,371 @@ class _HomeScreenWidgetState extends State<HomeScreenWidget>
       length: 4,
       initialIndex: 0,
     )..addListener(() => setState(() {}));
+
+    _loadOrganizationInfo();
   }
 
   @override
   void dispose() {
     _tabBarController.dispose();
+    _orgNameController.dispose();
     super.dispose();
+  }
+
+  // Load organization information from SharedPreferences
+  Future<void> _loadOrganizationInfo() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      setState(() {
+        organizationName = prefs.getString('organization_name') ?? '';
+        organizationLogoPath = prefs.getString('organization_logo');
+        isOrganizationSetup = organizationName.isNotEmpty;
+      });
+    } catch (e) {
+      print('Error loading organization info: $e');
+      // Set default values in case of error
+      setState(() {
+        organizationName = '';
+        organizationLogoPath = null;
+        isOrganizationSetup = false;
+      });
+    }
+  }
+
+  // Save organization information to SharedPreferences
+  Future<void> _saveOrganizationInfo() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('organization_name', organizationName);
+      if (organizationLogoPath != null) {
+        await prefs.setString('organization_logo', organizationLogoPath!);
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Failed to save organization info: $e'),
+            backgroundColor: const Color(0xFFE94560),
+          ),
+        );
+      }
+    }
+  }
+
+  // Pick image from gallery
+  Future<void> _pickImage() async {
+    try {
+      final XFile? image = await _picker.pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 1024,
+        maxHeight: 1024,
+        imageQuality: 85,
+      );
+
+      if (image != null) {
+        setState(() {
+          organizationLogoPath = image.path;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Failed to pick image: $e'),
+            backgroundColor: const Color(0xFFE94560),
+          ),
+        );
+      }
+    }
+  }
+
+  // Show organization setup dialog - Fixed null safety
+  void _showOrganizationSetup() {
+    _orgNameController.text = organizationName;
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (BuildContext context) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              backgroundColor: const Color(0xFF16213E),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+              ),
+              title: Text(
+                'Setup Organization',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 20,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // Logo picker
+                  GestureDetector(
+                    onTap: () async {
+                      await _pickImage();
+                      setDialogState(() {});
+                    },
+                    child: Container(
+                      width: 100,
+                      height: 100,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: LinearGradient(
+                          colors: [
+                            const Color(0xFFE94560),
+                            const Color(0xFFD63384),
+                          ],
+                        ),
+                        border: Border.all(color: Colors.white, width: 2),
+                      ),
+                      child: organizationLogoPath != null
+                          ? ClipRRect(
+                        borderRadius: BorderRadius.circular(50),
+                        child: Image.file(
+                          File(organizationLogoPath!),
+                          fit: BoxFit.cover,
+                        ),
+                      )
+                          : Icon(
+                        Icons.add_a_photo,
+                        size: 40,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+
+                  const SizedBox(height: 16),
+
+                  Text(
+                    'Tap to add organization logo',
+                    style: TextStyle(
+                      color: Colors.white70,
+                      fontSize: 12,
+                    ),
+                  ),
+
+                  const SizedBox(height: 20),
+
+                  // Organization name input - Fixed null safety
+                  TextField(
+                    controller: _orgNameController,
+                    style: TextStyle(color: Colors.white),
+                    decoration: InputDecoration(
+                      labelText: 'Organization Name',
+                      labelStyle: TextStyle(color: Colors.white70),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(color: Colors.white30),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(color: const Color(0xFFE94560)),
+                      ),
+                      filled: true,
+                      fillColor: Colors.white.withOpacity(0.1),
+                    ),
+                    onChanged: (value) {
+                      setDialogState(() {
+                        organizationName = value.trim(); // Update local state
+                      });
+                    },
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: organizationName.isNotEmpty ? () async {
+                    await _saveOrganizationInfo();
+                    setState(() {
+                      isOrganizationSetup = true;
+                    });
+                    Navigator.of(context).pop();
+                  } : null,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+                    decoration: BoxDecoration(
+                      gradient: organizationName.isNotEmpty ? LinearGradient(
+                        colors: [
+                          const Color(0xFFE94560),
+                          const Color(0xFFD63384),
+                        ],
+                      ) : null,
+                      color: organizationName.isEmpty ? Colors.grey : null,
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Text(
+                      'Save',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  // Delete geofence function
+  Future<void> _deleteGeofence(String geofenceId, String locationName) async {
+    // Show confirmation dialog
+    bool? shouldDelete = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext context) {
+        return AlertDialog(
+          backgroundColor: const Color(0xFF16213E),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
+          title: Text(
+            'Delete Location',
+            style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+          ),
+          content: Text(
+            'Are you sure you want to delete "$locationName"? This action cannot be undone.',
+            style: TextStyle(color: Colors.white70),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: Text(
+                'Cancel',
+                style: TextStyle(color: Colors.white70),
+              ),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFE94560),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  'Delete',
+                  style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (shouldDelete == true) {
+      try {
+        await FirebaseFirestore.instance
+            .collection('geofences')
+            .doc(geofenceId)
+            .delete();
+
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Location "$locationName" deleted successfully'),
+              backgroundColor: Colors.green,
+            ),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Failed to delete location: $e'),
+              backgroundColor: const Color(0xFFE94560),
+            ),
+          );
+        }
+      }
+    }
+  }
+
+  // Helper method to build setting items
+  Widget _buildSettingItem({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+    bool enabled = true,
+  }) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: enabled ? onTap : null,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          decoration: BoxDecoration(
+            color: Colors.white.withOpacity(enabled ? 0.05 : 0.02),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: Colors.white.withOpacity(enabled ? 0.1 : 0.05),
+              width: 1,
+            ),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                icon,
+                color: enabled ? Colors.white70 : Colors.white30,
+                size: 24,
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        color: enabled ? Colors.white : Colors.white,
+                      ),
+                    ),
+                    Text(
+                      subtitle,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: enabled ? Colors.white60 : Colors.white30,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(
+                Icons.arrow_forward_ios,
+                color: enabled ? Colors.white : Colors.white,
+                size: 16,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    // Show organization setup if not completed
+    if (!isOrganizationSetup) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _showOrganizationSetup();
+        }
+      });
+    }
+
     return GestureDetector(
       onTap: () {
         FocusScope.of(context).unfocus();
@@ -70,7 +435,7 @@ class _HomeScreenWidgetState extends State<HomeScreenWidget>
                       ),
                       child: Column(
                         children: [
-                          // Enhanced Header
+                          // Enhanced Header with organization info - Fixed null safety
                           Container(
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 20, vertical: 16),
@@ -96,25 +461,43 @@ class _HomeScreenWidgetState extends State<HomeScreenWidget>
                             child: Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      'Organization Name',
-                                      style: TextStyle(
-                                        fontSize: 24,
-                                        fontWeight: FontWeight.bold,
-                                        color: Colors.white,
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              organizationName.isNotEmpty
+                                                  ? organizationName
+                                                  : 'Organization Name',
+                                              style: TextStyle(
+                                                fontSize: 24,
+                                                fontWeight: FontWeight.bold,
+                                                color: Colors.white,
+                                              ),
+                                            ),
+                                          ),
+                                          IconButton(
+                                            onPressed: _showOrganizationSetup,
+                                            icon: Icon(
+                                              Icons.edit,
+                                              color: Colors.white70,
+                                              size: 20,
+                                            ),
+                                          ),
+                                        ],
                                       ),
-                                    ),
-                                    Text(
-                                      'Smart Attendance System',
-                                      style: TextStyle(
-                                        fontSize: 14,
-                                        color: Colors.white70,
+                                      Text(
+                                        'Smart Attendance System',
+                                        style: TextStyle(
+                                          fontSize: 14,
+                                          color: Colors.white70,
+                                        ),
                                       ),
-                                    ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
                                 Container(
                                   padding: const EdgeInsets.all(3),
@@ -133,7 +516,12 @@ class _HomeScreenWidgetState extends State<HomeScreenWidget>
                                       width: 64,
                                       height: 64,
                                       color: Colors.white,
-                                      child: Icon(
+                                      child: organizationLogoPath != null
+                                          ? Image.file(
+                                        File(organizationLogoPath!),
+                                        fit: BoxFit.cover,
+                                      )
+                                          : Icon(
                                         Icons.business,
                                         size: 32,
                                         color: const Color(0xFF0F3460),
@@ -225,7 +613,7 @@ class _HomeScreenWidgetState extends State<HomeScreenWidget>
 
                           const SizedBox(height: 20),
 
-                          // Enhanced Firestore list of geofences
+                          // Enhanced Firestore list of geofences with delete functionality
                           Expanded(
                             child: StreamBuilder<QuerySnapshot>(
                               stream: FirebaseFirestore.instance
@@ -290,6 +678,7 @@ class _HomeScreenWidgetState extends State<HomeScreenWidget>
                                     final radius = data['radius'] ?? 0;
                                     final locationName = data['location_name'] ?? "Unknown Location";
                                     final locationAdd = data['location_add'] ?? "Address not available";
+                                    final geofenceId = geofences[index].id;
 
                                     return Container(
                                       margin: const EdgeInsets.only(bottom: 16),
@@ -324,7 +713,7 @@ class _HomeScreenWidgetState extends State<HomeScreenWidget>
                                               context,
                                               MaterialPageRoute(
                                                 builder: (context) => EmployeeDetailPage(
-                                                  geofenceId: geofences[index].id,
+                                                  geofenceId: geofenceId,
                                                   locationName: locationName,
                                                   latitude: geo?.latitude ?? 0,
                                                   longitude: geo?.longitude ?? 0,
@@ -379,6 +768,29 @@ class _HomeScreenWidgetState extends State<HomeScreenWidget>
                                                             ),
                                                           ),
                                                         ],
+                                                      ),
+                                                    ),
+                                                    // Delete button
+                                                    Container(
+                                                      margin: const EdgeInsets.only(right: 8),
+                                                      decoration: BoxDecoration(
+                                                        color: const Color(0xFFE94560).withOpacity(0.2),
+                                                        borderRadius: BorderRadius.circular(8),
+                                                      ),
+                                                      child: Material(
+                                                        color: Colors.transparent,
+                                                        child: InkWell(
+                                                          borderRadius: BorderRadius.circular(8),
+                                                          onTap: () => _deleteGeofence(geofenceId, locationName),
+                                                          child: Padding(
+                                                            padding: const EdgeInsets.all(8),
+                                                            child: Icon(
+                                                              Icons.delete_outline,
+                                                              color: const Color(0xFFE94560),
+                                                              size: 20,
+                                                            ),
+                                                          ),
+                                                        ),
                                                       ),
                                                     ),
                                                     Icon(
@@ -618,30 +1030,323 @@ class _HomeScreenWidgetState extends State<HomeScreenWidget>
                           ],
                         ),
                       ),
-                      child: Center(
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.all(20),
                         child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Icon(
-                              Icons.settings,
-                              size: 80,
-                              color: Colors.white30,
-                            ),
-                            const SizedBox(height: 20),
+                            // Settings Header
                             Text(
                               "Settings",
                               style: TextStyle(
-                                fontSize: 24,
+                                fontSize: 28,
                                 fontWeight: FontWeight.bold,
                                 color: Colors.white,
                               ),
                             ),
-                            const SizedBox(height: 8),
                             Text(
-                              "App Configuration",
+                              "Manage your app configuration",
                               style: TextStyle(
                                 fontSize: 16,
                                 color: Colors.white60,
+                              ),
+                            ),
+
+                            const SizedBox(height: 30),
+
+                            // Organization Settings Section
+                            Container(
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
+                                  colors: [
+                                    Colors.white.withOpacity(0.1),
+                                    Colors.white.withOpacity(0.05),
+                                  ],
+                                ),
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(
+                                  color: Colors.white.withOpacity(0.1),
+                                  width: 1,
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withOpacity(0.1),
+                                    blurRadius: 10,
+                                    offset: const Offset(0, 5),
+                                  ),
+                                ],
+                              ),
+                              padding: const EdgeInsets.all(20),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Container(
+                                        padding: const EdgeInsets.all(12),
+                                        decoration: BoxDecoration(
+                                          gradient: LinearGradient(
+                                            colors: [
+                                              const Color(0xFFE94560),
+                                              const Color(0xFFD63384),
+                                            ],
+                                          ),
+                                          borderRadius: BorderRadius.circular(12),
+                                        ),
+                                        child: Icon(
+                                          Icons.business,
+                                          color: Colors.white,
+                                          size: 24,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 16),
+                                      Text(
+                                        "Organization Settings",
+                                        style: TextStyle(
+                                          fontSize: 20,
+                                          fontWeight: FontWeight.bold,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+
+                                  const SizedBox(height: 20),
+
+                                  // Current Organization Info Display - Fixed null safety
+                                  Row(
+                                    children: [
+                                      // Logo Display
+                                      Container(
+                                        width: 60,
+                                        height: 60,
+                                        decoration: BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          gradient: LinearGradient(
+                                            colors: [
+                                              const Color(0xFFE94560),
+                                              const Color(0xFFD63384),
+                                            ],
+                                          ),
+                                          border: Border.all(color: Colors.white, width: 2),
+                                        ),
+                                        child: organizationLogoPath != null
+                                            ? ClipRRect(
+                                          borderRadius: BorderRadius.circular(30),
+                                          child: Image.file(
+                                            File(organizationLogoPath!),
+                                            fit: BoxFit.cover,
+                                          ),
+                                        )
+                                            : Icon(
+                                          Icons.business,
+                                          size: 24,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+
+                                      const SizedBox(width: 16),
+
+                                      // Organization Name Display
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              "Organization Name",
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                color: Colors.white60,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 4),
+                                            Text(
+                                              organizationName.isNotEmpty
+                                                  ? organizationName
+                                                  : "Not Set",
+                                              style: TextStyle(
+                                                fontSize: 16,
+                                                fontWeight: FontWeight.w600,
+                                                color: Colors.white,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+
+                                  const SizedBox(height: 20),
+
+                                  // Edit Organization Button
+                                  Container(
+                                    width: double.infinity,
+                                    decoration: BoxDecoration(
+                                      gradient: LinearGradient(
+                                        colors: [
+                                          const Color(0xFFE94560),
+                                          const Color(0xFFD63384),
+                                        ],
+                                      ),
+                                      borderRadius: BorderRadius.circular(15),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: const Color(0xFFE94560).withOpacity(0.3),
+                                          blurRadius: 8,
+                                          offset: const Offset(0, 4),
+                                        ),
+                                      ],
+                                    ),
+                                    child: Material(
+                                      color: Colors.transparent,
+                                      child: InkWell(
+                                        borderRadius: BorderRadius.circular(15),
+                                        onTap: _showOrganizationSetup,
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 20,
+                                            vertical: 15,
+                                          ),
+                                          child: Row(
+                                            mainAxisAlignment: MainAxisAlignment.center,
+                                            children: [
+                                              Icon(
+                                                Icons.edit,
+                                                color: Colors.white,
+                                                size: 20,
+                                              ),
+                                              const SizedBox(width: 12),
+                                              Text(
+                                                'Edit Organization Info',
+                                                style: TextStyle(
+                                                  color: Colors.white,
+                                                  fontWeight: FontWeight.w600,
+                                                  fontSize: 16,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+
+                            const SizedBox(height: 30),
+
+                            // Other Settings Section (Future Features)
+                            Container(
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
+                                  colors: [
+                                    Colors.white.withOpacity(0.05),
+                                    Colors.white.withOpacity(0.02),
+                                  ],
+                                ),
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(
+                                  color: Colors.white.withOpacity(0.1),
+                                  width: 1,
+                                ),
+                              ),
+                              padding: const EdgeInsets.all(20),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Container(
+                                        padding: const EdgeInsets.all(12),
+                                        decoration: BoxDecoration(
+                                          gradient: LinearGradient(
+                                            colors: [
+                                              const Color(0xFF0F3460),
+                                              const Color(0xFF16213E),
+                                            ],
+                                          ),
+                                          borderRadius: BorderRadius.circular(12),
+                                        ),
+                                        child: Icon(
+                                          Icons.tune,
+                                          color: Colors.white,
+                                          size: 24,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 16),
+                                      Text(
+                                        "App Settings",
+                                        style: TextStyle(
+                                          fontSize: 20,
+                                          fontWeight: FontWeight.bold,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+
+                                  const SizedBox(height: 20),
+
+                                  // Placeholder for future settings
+                                  _buildSettingItem(
+                                    icon: Icons.notifications_outlined,
+                                    title: "Notifications",
+                                    subtitle: "Coming Soon",
+                                    onTap: () {},
+                                    enabled: false,
+                                  ),
+
+                                  const SizedBox(height: 12),
+
+                                  _buildSettingItem(
+                                    icon: Icons.security_outlined,
+                                    title: "Security",
+                                    subtitle: "Coming Soon",
+                                    onTap: () {},
+                                    enabled: false,
+                                  ),
+
+                                  const SizedBox(height: 12),
+
+                                  _buildSettingItem(
+                                    icon: Icons.backup_outlined,
+                                    title: "Backup & Sync",
+                                    subtitle: "Coming Soon",
+                                    onTap: () {},
+                                    enabled: false,
+                                  ),
+                                ],
+                              ),
+                            ),
+
+                            const SizedBox(height: 30),
+
+                            // App Info
+                            Center(
+                              child: Column(
+                                children: [
+                                  Text(
+                                    "Smart Attendance System",
+                                    style: TextStyle(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w600,
+                                      color: Colors.white70,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    "Version 1.0.0",
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           ],
@@ -712,232 +1417,3 @@ class _HomeScreenWidgetState extends State<HomeScreenWidget>
     );
   }
 }
-
-
-
-
-
-
-/*import 'dart:ui';
-import 'package:flutter/material.dart';
-import 'package:font_awesome_flutter/font_awesome_flutter.dart';
-import 'package:geofence_attendance/pages/geofence_setup_page.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:geofence_attendance/pages/employee_list_page.dart';
-import 'package:geofence_attendance/pages/attendance_dashboard_page.dart';
-
-class HomeScreenWidget extends StatefulWidget {
-  const HomeScreenWidget({super.key});
-
-  static String routeName = 'HomeScreen';
-  static String routePath = '/homeScreen';
-
-  @override
-  State<HomeScreenWidget> createState() => _HomeScreenWidgetState();
-}
-
-class _HomeScreenWidgetState extends State<HomeScreenWidget>
-    with TickerProviderStateMixin {
-  late TabController _tabBarController;
-  final scaffoldKey = GlobalKey<ScaffoldState>();
-
-  @override
-  void initState() {
-    super.initState();
-    _tabBarController = TabController(
-      vsync: this,
-      length: 4,
-      initialIndex: 0,
-    )..addListener(() => setState(() {}));
-  }
-
-  @override
-  void dispose() {
-    _tabBarController.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: () {
-        FocusScope.of(context).unfocus();
-        FocusManager.instance.primaryFocus?.unfocus();
-      },
-      child: Scaffold(
-        key: scaffoldKey,
-        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-        body: SafeArea(
-          top: true,
-          child: Column(
-            children: [
-              Expanded(
-                child: TabBarView(
-                  controller: _tabBarController,
-                  physics: const NeverScrollableScrollPhysics(),
-                  children: [
-                    // ---------------- Tab 1: Home ----------------
-                    Column(
-                      children: [
-                        // Header
-                        Padding(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 8),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                'Organization Name',
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .titleMedium
-                                    ?.copyWith(fontSize: 24),
-                              ),
-                              ClipRRect(
-                                borderRadius: BorderRadius.circular(50),
-                                child: Image.asset(
-                                  'assets/images/app_logo.png',
-                                  width: 70,
-                                  height: 70,
-                                  fit: BoxFit.cover,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        // Title + Add button
-                        Padding(
-                          padding: const EdgeInsets.all(12),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                'Locations',
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .titleSmall
-                                    ?.copyWith(fontSize: 18),
-                              ),
-                              IconButton(
-                                icon: Icon(
-                                  Icons.add_circle_outline,
-                                  color:
-                                  Theme.of(context).colorScheme.secondary,
-                                  size: 40,
-                                ),
-                                onPressed: () {
-                                  Navigator.push(
-                                    context,
-                                    MaterialPageRoute(
-                                      builder: (context) =>
-                                          GeofenceSetupPage(),
-                                    ),
-                                  );
-                                },
-                              ),
-                            ],
-                          ),
-                        ),
-                        // Firestore list of geofences
-                        Expanded(
-                          child: StreamBuilder<QuerySnapshot>(
-                            stream: FirebaseFirestore.instance
-                                .collection('geofences')
-                                .orderBy('created_at', descending: true)
-                                .snapshots(),
-                            builder: (context, snapshot) {
-                              if (snapshot.connectionState ==
-                                  ConnectionState.waiting) {
-                                return const Center(
-                                    child: CircularProgressIndicator());
-                              }
-                              if (!snapshot.hasData ||
-                                  snapshot.data!.docs.isEmpty) {
-                                return const Center(
-                                    child: Text("No geofences added yet"));
-                              }
-
-                              final geofences = snapshot.data!.docs;
-
-                              return ListView.builder(
-                                itemCount: geofences.length,
-                                itemBuilder: (context, index) {
-                                  final data = geofences[index].data()
-                                  as Map<String, dynamic>;
-                                  final geo = data['geopoint'] as GeoPoint?;
-                                  final radius = data['radius'] ?? 0;
-
-                                  return Card(
-                                    margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                                    child: ListTile(
-                                      leading: const Icon(Icons.place, color: Colors.blue),
-                                      title: Text(data['location'] ?? "Unknown Location"),
-                                      subtitle: Text(
-                                        "Lat: ${geo?.latitude}, Lng: ${geo?.longitude}\n"
-                                            "Radius: ${radius.toString()} meters",
-                                      ),
-                                      trailing: const Icon(Icons.chevron_right),
-                                      onTap: () {
-                                        Navigator.push(
-                                          context,
-                                          MaterialPageRoute(
-                                            builder: (context) => EmployeeDetailPage(
-                                              geofenceId: geofences[index].id,
-                                              locationName: data['employee_name'] ?? "Unknown",
-                                              latitude: geo?.latitude ?? 0,
-                                              longitude: geo?.longitude ?? 0,
-                                              radius: radius,
-                                            ),
-                                          ),
-                                        );
-                                      },
-
-                                    ),
-                                  );
-
-                                },
-                              );
-                            },
-                          ),
-                        ),
-                      ],
-                    ),
-
-                    // ---------------- Tab 2: Attendance ----------------
-
-                    AttendanceDashboardPage(
-                      geofenceId: "cKDAla2JhwvKNYxy660r", // Replace this with actual geofence ID
-                    ),
-
-                    // ---------------- Tab 3: Statistic ----------------
-                    const Center(child: Text("Statistics Page")),
-
-                    // ---------------- Tab 4: Settings ----------------
-                    const Center(child: Text("Settings Page")),
-                  ],
-                ),
-              ),
-
-              // Bottom navigation
-              TabBar(
-                labelColor: Theme.of(context).colorScheme.primary,
-                unselectedLabelColor: const Color(0xD8E0E3E7),
-                labelStyle: Theme.of(context).textTheme.titleSmall,
-                indicatorColor: Theme.of(context).colorScheme.primary,
-                padding: const EdgeInsets.only(bottom: 30),
-                controller: _tabBarController,
-                tabs: const [
-                  Tab(text: 'Home', icon: FaIcon(FontAwesomeIcons.home)),
-                  Tab(text: 'Attendance', icon: FaIcon(FontAwesomeIcons.book)),
-                  Tab(text: 'Statistic', icon: Icon(Icons.query_stats)),
-                  Tab(text: 'Setting', icon: Icon(Icons.settings_sharp)),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-*/

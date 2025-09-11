@@ -19,6 +19,82 @@ class _AttendanceDashboardPageState extends State<AttendanceDashboardPage> {
   void initState() {
     super.initState();
     _loadGeofences();
+    _debugAttendanceData();
+  }
+
+  // Enhanced debug function to check data structure
+  Future<void> _debugAttendanceData() async {
+    try {
+      final dateString = _formatDate(selectedDate);
+      print('Debug: Looking for date: $dateString');
+
+      // Check employees collection
+      final employees = await FirebaseFirestore.instance
+          .collection('employees')
+          .get();
+
+      print('Debug: Found ${employees.docs.length} employees');
+
+      // Check what attendance data actually exists
+      int totalAttendanceRecords = 0;
+      for (var employeeDoc in employees.docs) {
+        print('Debug: Checking employee: ${employeeDoc.id}');
+
+        // First, get ALL attendance records for this employee (no date filter)
+        final allAttendanceQuery = await employeeDoc.reference
+            .collection('attendance')
+            .limit(5)
+            .get();
+
+        print('Debug: Employee ${employeeDoc.id} has ${allAttendanceQuery.docs.length} total attendance records');
+
+        if (allAttendanceQuery.docs.isNotEmpty) {
+          print('Debug: Sample attendance documents for ${employeeDoc.id}:');
+          for (var doc in allAttendanceQuery.docs) {
+            final data = doc.data();
+            print('  - Document ID: ${doc.id}');
+            print('  - Date field: "${data['date']}" (type: ${data['date'].runtimeType})');
+            print('  - Full data: $data');
+          }
+        }
+
+        // FIXED: Check for specific date using document ID instead of date field
+        final specificDateDoc = await employeeDoc.reference
+            .collection('attendance')
+            .doc(dateString)
+            .get();
+
+        if (specificDateDoc.exists) {
+          totalAttendanceRecords++;
+          print('Debug: Employee ${employeeDoc.id} has attendance record for $dateString');
+          print('Debug: Data: ${specificDateDoc.data()}');
+        }
+      }
+
+      print('Debug: Total attendance records found for $dateString: $totalAttendanceRecords');
+
+      // Also check if there's a top-level attendance collection
+      try {
+        final topLevelAttendance = await FirebaseFirestore.instance
+            .collection('attendance')
+            .limit(3)
+            .get();
+
+        if (topLevelAttendance.docs.isNotEmpty) {
+          print('Debug: Found ${topLevelAttendance.docs.length} documents in top-level attendance collection');
+          for (var doc in topLevelAttendance.docs) {
+            print('Debug: Top-level attendance document: ${doc.data()}');
+          }
+        } else {
+          print('Debug: No top-level attendance collection found');
+        }
+      } catch (e) {
+        print('Debug: Error checking top-level attendance: $e');
+      }
+
+    } catch (e) {
+      print('Debug error: $e');
+    }
   }
 
   Future<void> _loadGeofences() async {
@@ -83,6 +159,7 @@ class _AttendanceDashboardPageState extends State<AttendanceDashboardPage> {
       setState(() {
         selectedDate = picked;
       });
+      _debugAttendanceData(); // Debug new date selection
     }
   }
 
@@ -198,7 +275,6 @@ class _AttendanceDashboardPageState extends State<AttendanceDashboardPage> {
                     const SizedBox(width: 12),
 
                     // Location Dropdown
-                    // Location Dropdown - Complete Fixed Version
                     Expanded(
                       child: Material(
                         color: Colors.transparent,
@@ -256,6 +332,16 @@ class _AttendanceDashboardPageState extends State<AttendanceDashboardPage> {
                     ),
                   ],
                 ),
+
+                // Add Debug Info Button (remove this in production)
+                const SizedBox(height: 10),
+                ElevatedButton(
+                  onPressed: _debugAttendanceData,
+                  child: Text('Debug Data'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.orange,
+                  ),
+                ),
               ],
             ),
           ),
@@ -265,20 +351,27 @@ class _AttendanceDashboardPageState extends State<AttendanceDashboardPage> {
           // Statistics Cards
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20),
-            child: StreamBuilder<QuerySnapshot>(
+            child: StreamBuilder<List<Map<String, dynamic>>>(
               stream: _getAttendanceStream(),
               builder: (context, snapshot) {
+                if (snapshot.hasError) {
+                  print('StreamBuilder error: ${snapshot.error}');
+                  return _buildStatsCards(0, 0, 0);
+                }
+
                 if (!snapshot.hasData) {
                   return _buildStatsCards(0, 0, 0);
                 }
+
+                print('StreamBuilder: Found ${snapshot.data!.length} documents');
 
                 int totalEmployees = 0;
                 int presentCount = 0;
                 int absentCount = 0;
 
-                for (var doc in snapshot.data!.docs) {
+                for (var record in snapshot.data!) {
                   totalEmployees++;
-                  final data = doc.data() as Map<String, dynamic>;
+                  final data = record['data'] as Map<String, dynamic>;
                   final status = data['status'] as String?;
 
                   if (status == 'Present') {
@@ -395,7 +488,7 @@ class _AttendanceDashboardPageState extends State<AttendanceDashboardPage> {
 
                   // Table Content
                   Expanded(
-                    child: StreamBuilder<QuerySnapshot>(
+                    child: StreamBuilder<List<Map<String, dynamic>>>(
                       stream: _getAttendanceStream(),
                       builder: (context, snapshot) {
                         if (snapshot.connectionState == ConnectionState.waiting) {
@@ -408,7 +501,42 @@ class _AttendanceDashboardPageState extends State<AttendanceDashboardPage> {
                           );
                         }
 
-                        if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
+                        if (snapshot.hasError) {
+                          print('Table StreamBuilder error: ${snapshot.error}');
+                          return Center(
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(
+                                  Icons.error,
+                                  size: 60,
+                                  color: Colors.red,
+                                ),
+                                const SizedBox(height: 16),
+                                Text(
+                                  'Error loading data',
+                                  style: TextStyle(
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.w500,
+                                    color: Colors.white60,
+                                  ),
+                                ),
+                                Text(
+                                  '${snapshot.error}',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: Colors.white,
+                                  ),
+                                  textAlign: TextAlign.center,
+                                ),
+                              ],
+                            ),
+                          );
+                        }
+
+                        print('Table: Found ${snapshot.data?.length ?? 0} documents');
+
+                        if (!snapshot.hasData || snapshot.data!.isEmpty) {
                           return Center(
                             child: Column(
                               mainAxisAlignment: MainAxisAlignment.center,
@@ -437,16 +565,24 @@ class _AttendanceDashboardPageState extends State<AttendanceDashboardPage> {
                                   ),
                                   textAlign: TextAlign.center,
                                 ),
+                                const SizedBox(height: 16),
+                                Text(
+                                  'Looking for date: ${_formatDate(selectedDate)}',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: Colors.white38,
+                                  ),
+                                ),
                               ],
                             ),
                           );
                         }
 
                         return ListView.builder(
-                          itemCount: snapshot.data!.docs.length,
+                          itemCount: snapshot.data!.length,
                           itemBuilder: (context, index) {
-                            final attendanceDoc = snapshot.data!.docs[index];
-                            return _buildAttendanceRow(attendanceDoc, index);
+                            final attendanceRecord = snapshot.data![index];
+                            return _buildAttendanceRow(attendanceRecord, index);
                           },
                         );
                       },
@@ -533,123 +669,109 @@ class _AttendanceDashboardPageState extends State<AttendanceDashboardPage> {
     );
   }
 
-  Widget _buildAttendanceRow(DocumentSnapshot attendanceDoc, int index) {
-    final data = attendanceDoc.data() as Map<String, dynamic>;
+  Widget _buildAttendanceRow(Map<String, dynamic> attendanceRecord, int index) {
+    final data = attendanceRecord['data'] as Map<String, dynamic>;
+    final employeeName = attendanceRecord['employeeName'] as String;
     final checkIn = data['check_in'] as Timestamp?;
     final checkOut = data['check_out'] as Timestamp?;
     final status = data['status'] as String? ?? 'Absent';
-    final employeeId = attendanceDoc.reference.parent.parent!.id;
 
-    return FutureBuilder<DocumentSnapshot>(
-      future: FirebaseFirestore.instance
-          .collection('employees')
-          .doc(employeeId)
-          .get(),
-      builder: (context, employeeSnapshot) {
-        String employeeName = 'Loading...';
-        if (employeeSnapshot.hasData && employeeSnapshot.data!.exists) {
-          final empData = employeeSnapshot.data!.data() as Map<String, dynamic>;
-          employeeName = empData['name'] ?? 'Unknown';
-        }
-
-        return Container(
-          margin: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          decoration: BoxDecoration(
-            color: index.isEven
-                ? Colors.white.withOpacity(0.05)
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(8),
-          ),
-          padding: const EdgeInsets.all(12),
-          child: Row(
-            children: [
-              Expanded(
-                flex: 3,
-                child: Row(
-                  children: [
-                    Container(
-                      width: 32,
-                      height: 32,
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: [
-                            const Color(0xFFE94560),
-                            const Color(0xFFD63384),
-                          ],
-                        ),
-                        shape: BoxShape.circle,
-                      ),
-                      child: Icon(
-                        Icons.person,
-                        color: Colors.white,
-                        size: 16,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        employeeName,
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w500,
-                        ),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Expanded(
-                flex: 2,
-                child: Text(
-                  _formatTime(checkIn),
-                  style: TextStyle(color: Colors.white70, fontSize: 14),
-                  textAlign: TextAlign.center,
-                ),
-              ),
-              Expanded(
-                flex: 2,
-                child: Text(
-                  _formatTime(checkOut),
-                  style: TextStyle(color: Colors.white70, fontSize: 14),
-                  textAlign: TextAlign.center,
-                ),
-              ),
-              Expanded(
-                flex: 2,
-                child: Text(
-                  data['total_hours']?.toString() ?? '0',
-                  style: TextStyle(color: Colors.white70, fontSize: 14),
-                  textAlign: TextAlign.center,
-                ),
-              ),
-              Expanded(
-                flex: 2,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+    return Container(
+      margin: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: index.isEven
+            ? Colors.white.withOpacity(0.05)
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      padding: const EdgeInsets.all(12),
+      child: Row(
+        children: [
+          Expanded(
+            flex: 3,
+            child: Row(
+              children: [
+                Container(
+                  width: 32,
+                  height: 32,
                   decoration: BoxDecoration(
-                    color: _getStatusColor(status).withOpacity(0.2),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: _getStatusColor(status).withOpacity(0.5),
+                    gradient: LinearGradient(
+                      colors: [
+                        const Color(0xFFE94560),
+                        const Color(0xFFD63384),
+                      ],
                     ),
+                    shape: BoxShape.circle,
                   ),
-                  child: Text(
-                    status,
-                    style: TextStyle(
-                      color: _getStatusColor(status),
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold,
-                    ),
-                    textAlign: TextAlign.center,
+                  child: Icon(
+                    Icons.person,
+                    color: Colors.white,
+                    size: 16,
                   ),
                 ),
-              ),
-            ],
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    employeeName,
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
           ),
-        );
-      },
+          Expanded(
+            flex: 2,
+            child: Text(
+              _formatTime(checkIn),
+              style: TextStyle(color: Colors.white70, fontSize: 14),
+              textAlign: TextAlign.center,
+            ),
+          ),
+          Expanded(
+            flex: 2,
+            child: Text(
+              _formatTime(checkOut),
+              style: TextStyle(color: Colors.white70, fontSize: 14),
+              textAlign: TextAlign.center,
+            ),
+          ),
+          Expanded(
+            flex: 2,
+            child: Text(
+              data['total_hours']?.toString() ?? '0',
+              style: TextStyle(color: Colors.white70, fontSize: 14),
+              textAlign: TextAlign.center,
+            ),
+          ),
+          Expanded(
+            flex: 2,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: _getStatusColor(status).withOpacity(0.2),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: _getStatusColor(status).withOpacity(0.5),
+                ),
+              ),
+              child: Text(
+                status,
+                style: TextStyle(
+                  color: _getStatusColor(status),
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                ),
+                textAlign: TextAlign.center,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -666,21 +788,50 @@ class _AttendanceDashboardPageState extends State<AttendanceDashboardPage> {
     }
   }
 
-  Stream<QuerySnapshot> _getAttendanceStream() {
+  // FIXED: Updated method to use document IDs instead of date field filtering
+  Stream<List<Map<String, dynamic>>> _getAttendanceStream() {
     final dateString = _formatDate(selectedDate);
+    print('Getting attendance stream for date: $dateString');
 
-    if (selectedGeofenceId == 'all') {
-      return FirebaseFirestore.instance
-          .collectionGroup('attendance')
-          .where('date', isEqualTo: dateString)
-          .snapshots();
-    } else {
-      return FirebaseFirestore.instance
-          .collectionGroup('attendance')
-          .where('date', isEqualTo: dateString)
-          .where('geofence_id', isEqualTo: selectedGeofenceId)
-          .snapshots();
-    }
+    // Get all employees first, then check their attendance for the specific date
+    return FirebaseFirestore.instance
+        .collection('employees')
+        .snapshots()
+        .asyncMap((employeesSnapshot) async {
+      List<Map<String, dynamic>> allAttendance = [];
+
+      for (var employeeDoc in employeesSnapshot.docs) {
+        try {
+          final employeeData = employeeDoc.data();
+          final employeeName = employeeData['name'] ?? 'Unknown';
+
+          // FIXED: Get attendance document by date as document ID
+          DocumentSnapshot attendanceDoc = await employeeDoc.reference
+              .collection('attendance')
+              .doc(dateString)
+              .get();
+
+          if (attendanceDoc.exists) {
+            final attendanceData = attendanceDoc.data() as Map<String, dynamic>;
+
+            // Apply geofence filter if not 'all'
+            if (selectedGeofenceId == 'all' ||
+                attendanceData['geofence_id'] == selectedGeofenceId) {
+
+              allAttendance.add({
+                'employeeName': employeeName,
+                'employeeId': employeeDoc.id,
+                'data': attendanceData,
+              });
+            }
+          }
+        } catch (e) {
+          print('Error getting attendance for employee ${employeeDoc.id}: $e');
+        }
+      }
+
+      return allAttendance;
+    });
   }
 
   bool _isToday() {
@@ -690,7 +841,6 @@ class _AttendanceDashboardPageState extends State<AttendanceDashboardPage> {
         selectedDate.day == today.day;
   }
 }
-
 
 
 /*import 'package:flutter/material.dart';
