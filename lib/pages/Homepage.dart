@@ -8,6 +8,17 @@ import 'package:geofence_attendance/pages/employee_list_page.dart';
 import 'package:geofence_attendance/pages/attendance_dashboard_page.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'dart:typed_data';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'dart:convert';
+import 'dart:typed_data';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:http/http.dart' as http;
+import 'package:geofence_attendance/pages/orglogo.dart';
+String? organizationLogoBase64; // holds Base64 string
+
+Uint8List? organizationLogoBytes; // for web display
+
 
 class HomeScreenWidget extends StatefulWidget {
   const HomeScreenWidget({super.key});
@@ -89,9 +100,18 @@ class _HomeScreenWidgetState extends State<HomeScreenWidget>
       }
     }
   }
+  Future<String> _networkImageToBase64(String url) async {
+    final res = await http.get(Uri.parse(url));
+    if (res.statusCode == 200) {
+      return base64Encode(res.bodyBytes);
+    }
+    throw Exception('Failed to fetch default image (${res.statusCode})');
+  }
 
   // Pick image from gallery
-  Future<void> _pickImage() async {
+  Future<void> _pickImageToBase64() async {
+    const defaultUrl = 'https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcRXh1S4HYltl1fE4orWANITBLYK-C7YmXXTPjxR48KIMXvfcRZU7c3OeNJW6m77etFrYxs&usqp=CAU';
+
     try {
       final XFile? image = await _picker.pickImage(
         source: ImageSource.gallery,
@@ -100,22 +120,44 @@ class _HomeScreenWidgetState extends State<HomeScreenWidget>
         imageQuality: 85,
       );
 
-      if (image != null) {
+      if (image == null) {
+        // Nothing picked → use default URL as Base64
+        final b64 = await _networkImageToBase64(defaultUrl);
         setState(() {
-          organizationLogoPath = image.path;
+          organizationLogoBase64 = b64;
         });
+        return;
       }
+
+      // Works on web and mobile: read bytes, then base64-encode
+      final bytes = await image.readAsBytes(); // async variant is web-safe
+      final b64 = base64Encode(bytes);
+
+      setState(() {
+        organizationLogoBase64 = b64;
+      });
     } catch (e) {
+      // On any error, fall back to default
+      try {
+        final b64 = await _networkImageToBase64(defaultUrl);
+        if (mounted) {
+          setState(() {
+            organizationLogoBase64 = b64;
+          });
+        }
+      } catch (_) {}
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Failed to pick image: $e'),
+            content: Text('Failed to pick/convert image: $e'),
             backgroundColor: const Color(0xFFE94560),
           ),
         );
       }
     }
   }
+
+
 
   // Show organization setup dialog - Fixed null safety
   void _showOrganizationSetup() {
@@ -146,7 +188,7 @@ class _HomeScreenWidgetState extends State<HomeScreenWidget>
                   // Logo picker
                   GestureDetector(
                     onTap: () async {
-                      await _pickImage();
+                      await _pickImageToBase64();
                       setDialogState(() {});
                     },
                     child: Container(
@@ -162,15 +204,15 @@ class _HomeScreenWidgetState extends State<HomeScreenWidget>
                         ),
                         border: Border.all(color: Colors.white, width: 2),
                       ),
-                      child: organizationLogoPath != null
-                          ? ClipRRect(
-                        borderRadius: BorderRadius.circular(50),
-                        child: Image.file(
-                          File(organizationLogoPath!),
-                          fit: BoxFit.cover,
-                        ),
+                      child: organizationLogoBase64 != null
+                          ? OrgLogo(
+                        radius: 50,
+                        base64Image: organizationLogoBase64, // Base64 string (web-safe)
+                        filePath: organizationLogoPath,      // File path (mobile/desktop)
+                        placeholder: const Icon(Icons.business, size: 24, color: Colors.white),
                       )
-                          : Icon(
+
+                      : Icon(
                         Icons.add_a_photo,
                         size: 40,
                         color: Colors.white,
@@ -251,6 +293,16 @@ class _HomeScreenWidgetState extends State<HomeScreenWidget>
           },
         );
       },
+    );
+  }
+  Widget buildLogoFromBase64(double radius) {
+    if (organizationLogoBase64 == null) {
+      return const Icon(Icons.add_a_photo, color: Colors.white);
+    }
+    final bytes = base64Decode(organizationLogoBase64!);
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(radius),
+      child: Image.memory(bytes, fit: BoxFit.cover),
     );
   }
 
@@ -510,24 +562,13 @@ class _HomeScreenWidgetState extends State<HomeScreenWidget>
                                       ],
                                     ),
                                   ),
-                                  child: ClipRRect(
-                                    borderRadius: BorderRadius.circular(50),
-                                    child: Container(
-                                      width: 64,
-                                      height: 64,
-                                      color: Colors.white,
-                                      child: organizationLogoPath != null
-                                          ? Image.file(
-                                        File(organizationLogoPath!),
-                                        fit: BoxFit.cover,
-                                      )
-                                          : Icon(
-                                        Icons.business,
-                                        size: 32,
-                                        color: const Color(0xFF0F3460),
-                                      ),
-                                    ),
+                                  child: OrgLogo(
+                                    radius: 50,
+                                    base64Image: organizationLogoBase64, // Base64 string (web-safe)
+                                    filePath: organizationLogoPath,      // File path (mobile/desktop)
+                                    placeholder: const Icon(Icons.business, size: 24, color: Colors.white),
                                   ),
+
                                 ),
                               ],
                             ),
@@ -1118,33 +1159,12 @@ class _HomeScreenWidgetState extends State<HomeScreenWidget>
                                   // Current Organization Info Display - Fixed null safety
                                   Row(
                                     children: [
-                                      // Logo Display
-                                      Container(
-                                        width: 60,
-                                        height: 60,
-                                        decoration: BoxDecoration(
-                                          shape: BoxShape.circle,
-                                          gradient: LinearGradient(
-                                            colors: [
-                                              const Color(0xFFE94560),
-                                              const Color(0xFFD63384),
-                                            ],
-                                          ),
-                                          border: Border.all(color: Colors.white, width: 2),
-                                        ),
-                                        child: organizationLogoPath != null
-                                            ? ClipRRect(
-                                          borderRadius: BorderRadius.circular(30),
-                                          child: Image.file(
-                                            File(organizationLogoPath!),
-                                            fit: BoxFit.cover,
-                                          ),
-                                        )
-                                            : Icon(
-                                          Icons.business,
-                                          size: 24,
-                                          color: Colors.white,
-                                        ),
+                                      // Logo Display with 50px radius
+                                      OrgLogo(
+                                        radius: 50,
+                                        base64Image: organizationLogoBase64, // Base64 string (web-safe)
+                                        filePath: organizationLogoPath,      // File path (mobile/desktop)
+                                        placeholder: const Icon(Icons.business, size: 24, color: Colors.white),
                                       ),
 
                                       const SizedBox(width: 16),
@@ -1154,19 +1174,14 @@ class _HomeScreenWidgetState extends State<HomeScreenWidget>
                                         child: Column(
                                           crossAxisAlignment: CrossAxisAlignment.start,
                                           children: [
-                                            Text(
+                                            const Text(
                                               "Organization Name",
-                                              style: TextStyle(
-                                                fontSize: 12,
-                                                color: Colors.white60,
-                                              ),
+                                              style: TextStyle(fontSize: 12, color: Colors.white60),
                                             ),
                                             const SizedBox(height: 4),
                                             Text(
-                                              organizationName.isNotEmpty
-                                                  ? organizationName
-                                                  : "Not Set",
-                                              style: TextStyle(
+                                              organizationName.isNotEmpty ? organizationName : "Not Set",
+                                              style: const TextStyle(
                                                 fontSize: 16,
                                                 fontWeight: FontWeight.w600,
                                                 color: Colors.white,

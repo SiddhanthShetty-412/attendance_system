@@ -41,7 +41,9 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
-	<key>NSLocationWhenInUseUsageDescription</key>
+	 <key>NSLocationWhenInUseUsageDescription</key>
+     <string>This app needs location access to set up geofences.</string>
+        <key>NSLocationWhenInUseUsageDescription</key>
     	<string>We need location to mark attendance</string>
     	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
     	<string>We need location in background to detect entry/exit</string>
