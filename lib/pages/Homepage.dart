@@ -1,5 +1,3 @@
-import 'dart:ui';
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:geofence_attendance/pages/geofence_setup_page.dart';
@@ -9,10 +7,7 @@ import 'package:geofence_attendance/pages/attendance_dashboard_page.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:typed_data';
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'dart:convert';
-import 'dart:typed_data';
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:http/http.dart' as http;
 import 'package:geofence_attendance/pages/orglogo.dart';
 String? organizationLogoBase64; // holds Base64 string

@@ -1,11 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
-import 'package:geofence_attendance/pages/Homepage.dart';
+import 'package:geofence_attendance/pages/homepage.dart';
  import 'package:shared_preferences/shared_preferences.dart';
 
 import 'firebase_options.dart';
  import 'services/dummy_seeder.dart';
-import 'pages/geofence_setup_page.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();

@@ -9,13 +9,15 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <!-- Google Maps API Key -->
-    <meta-data
-        android:name="com.google.android.geo.API_KEY"
-        android:value="AIzaSyBpo9eeleic65XGAUY2Ut0D1Tsuf7XAo-w"/>
+
 
     <application
         android:label="geofence_attendance"
         android:icon="@mipmap/ic_launcher">
+
+        <meta-data
+            android:name="com.google.android.geo.API_KEY"
+            android:value="AIzaSyD3gJre9_FipGSRkQw575TNot1woeSkuDE"/>
 
         <activity
             android:name=".MainActivity"
