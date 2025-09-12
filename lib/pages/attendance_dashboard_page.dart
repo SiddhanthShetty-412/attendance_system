@@ -1,6 +1,12 @@
 import 'package:flutter/material.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_database/firebase_database.dart';
+
+// Ensure Firebase is initialized in your app entrypoint before using this widget.
+// For Web/Android, generate firebase_options.dart with FlutterFire CLI and call
+// Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform); [Docs refs]
 
 class AttendanceDashboardPage extends StatefulWidget {
   const AttendanceDashboardPage({super.key});
@@ -10,6 +16,9 @@ class AttendanceDashboardPage extends StatefulWidget {
 }
 
 class _AttendanceDashboardPageState extends State<AttendanceDashboardPage> {
+  // RTDB instance pointing to your regional database
+  late final FirebaseDatabase rtdb;
+
   DateTime selectedDate = DateTime.now();
   String selectedGeofenceId = 'all';
   List<String> geofenceOptions = ['all'];
@@ -18,99 +27,26 @@ class _AttendanceDashboardPageState extends State<AttendanceDashboardPage> {
   @override
   void initState() {
     super.initState();
-    _loadGeofences();
-    _debugAttendanceData();
+    // Point explicitly to your RTDB instance (Asia-Southeast1)
+    rtdb = FirebaseDatabase.instanceFor(
+      app: Firebase.app(),
+      databaseURL: 'https://geofenceat-default-rtdb.asia-southeast1.firebasedatabase.app',
+    ); // Using an explicit URL is recommended when multiple DBs/regions exist [2][3].
+
+    _loadGeofences(); // Firestore geofence list [1].
   }
 
-  // Enhanced debug function to check data structure
-  Future<void> _debugAttendanceData() async {
-    try {
-      final dateString = _formatDate(selectedDate);
-      print('Debug: Looking for date: $dateString');
-
-      // Check employees collection
-      final employees = await FirebaseFirestore.instance
-          .collection('employees')
-          .get();
-
-      print('Debug: Found ${employees.docs.length} employees');
-
-      // Check what attendance data actually exists
-      int totalAttendanceRecords = 0;
-      for (var employeeDoc in employees.docs) {
-        print('Debug: Checking employee: ${employeeDoc.id}');
-
-        // First, get ALL attendance records for this employee (no date filter)
-        final allAttendanceQuery = await employeeDoc.reference
-            .collection('attendance')
-            .limit(5)
-            .get();
-
-        print('Debug: Employee ${employeeDoc.id} has ${allAttendanceQuery.docs.length} total attendance records');
-
-        if (allAttendanceQuery.docs.isNotEmpty) {
-          print('Debug: Sample attendance documents for ${employeeDoc.id}:');
-          for (var doc in allAttendanceQuery.docs) {
-            final data = doc.data();
-            print('  - Document ID: ${doc.id}');
-            print('  - Date field: "${data['date']}" (type: ${data['date'].runtimeType})');
-            print('  - Full data: $data');
-          }
-        }
-
-        // FIXED: Check for specific date using document ID instead of date field
-        final specificDateDoc = await employeeDoc.reference
-            .collection('attendance')
-            .doc(dateString)
-            .get();
-
-        if (specificDateDoc.exists) {
-          totalAttendanceRecords++;
-          print('Debug: Employee ${employeeDoc.id} has attendance record for $dateString');
-          print('Debug: Data: ${specificDateDoc.data()}');
-        }
-      }
-
-      print('Debug: Total attendance records found for $dateString: $totalAttendanceRecords');
-
-      // Also check if there's a top-level attendance collection
-      try {
-        final topLevelAttendance = await FirebaseFirestore.instance
-            .collection('attendance')
-            .limit(3)
-            .get();
-
-        if (topLevelAttendance.docs.isNotEmpty) {
-          print('Debug: Found ${topLevelAttendance.docs.length} documents in top-level attendance collection');
-          for (var doc in topLevelAttendance.docs) {
-            print('Debug: Top-level attendance document: ${doc.data()}');
-          }
-        } else {
-          print('Debug: No top-level attendance collection found');
-        }
-      } catch (e) {
-        print('Debug: Error checking top-level attendance: $e');
-      }
-
-    } catch (e) {
-      print('Debug error: $e');
-    }
-  }
-
+  // Load geofences from Firestore
   Future<void> _loadGeofences() async {
     try {
-      final geofencesSnapshot = await FirebaseFirestore.instance
-          .collection('geofences')
-          .get();
-
+      final qs = await FirebaseFirestore.instance.collection('geofences').get(); // [1]
       setState(() {
         geofenceOptions = ['all'];
         geofenceNames = {'all': 'All Locations'};
-
-        for (var doc in geofencesSnapshot.docs) {
-          final data = doc.data();
-          geofenceOptions.add(doc.id);
-          geofenceNames[doc.id] = data['location_name'] ?? 'Unknown Location';
+        for (final d in qs.docs) {
+          final data = d.data();
+          geofenceOptions.add(d.id);
+          geofenceNames[d.id] = (data['location_name'] ?? 'Unknown Location').toString();
         }
       });
     } catch (e) {
@@ -118,35 +54,42 @@ class _AttendanceDashboardPageState extends State<AttendanceDashboardPage> {
     }
   }
 
-  String _formatDate(DateTime date) {
-    return DateFormat('yyyy-MM-dd').format(date);
+  String _dateKey(DateTime d) =>
+      "${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}";
+
+  String _fmtIsoToTime(String? iso) {
+    if (iso == null || iso.isEmpty) return '--';
+    final dt = DateTime.tryParse(iso);
+    if (dt == null) return '--';
+    return DateFormat('HH:mm').format(dt.toLocal());
   }
 
-  String _formatTime(Timestamp? timestamp) {
-    if (timestamp == null) return '--';
-    final time = timestamp.toDate();
-    return DateFormat('HH:mm').format(time);
+  Color _statusColor(String s) {
+    switch (s.toLowerCase()) {
+      case 'present':
+        return const Color(0xFF28A745);
+      case 'absent':
+        return const Color(0xFFDC3545);
+      case 'outside_geofence':
+        return const Color(0xFFFFC107);
+      default:
+        return Colors.white60;
+    }
   }
 
-  int _calculateTotalHours(Timestamp? checkIn, Timestamp? checkOut) {
-    if (checkIn == null || checkOut == null) return 0;
-    final duration = checkOut.toDate().difference(checkIn.toDate());
-    return duration.inHours;
-  }
-
-  Future<void> _selectDate() async {
-    final DateTime? picked = await showDatePicker(
+  Future<void> _pickDate() async {
+    final picked = await showDatePicker(
       context: context,
       initialDate: selectedDate,
-      firstDate: DateTime(2020),
-      lastDate: DateTime.now().add(Duration(days: 1)),
+      firstDate: DateTime(2022),
+      lastDate: DateTime.now().add(const Duration(days: 365)),
       builder: (context, child) {
         return Theme(
           data: Theme.of(context).copyWith(
-            colorScheme: ColorScheme.dark(
-              primary: const Color(0xFFE94560),
+            colorScheme: const ColorScheme.dark(
+              primary: Color(0xFFE94560),
               onPrimary: Colors.white,
-              surface: const Color(0xFF1A1A2E),
+              surface: Color(0xFF1A1A2E),
               onSurface: Colors.white,
             ),
           ),
@@ -154,41 +97,93 @@ class _AttendanceDashboardPageState extends State<AttendanceDashboardPage> {
         );
       },
     );
-
     if (picked != null && picked != selectedDate) {
-      setState(() {
-        selectedDate = picked;
-      });
-      _debugAttendanceData(); // Debug new date selection
+      setState(() => selectedDate = picked);
     }
+  }
+
+  // Core: Combine Firestore employees by geofence with RTDB attendance for the date
+  Stream<List<Map<String, dynamic>>> _attendanceStream() {
+    final dateKey = _dateKey(selectedDate);
+
+    final employeesQuery = (selectedGeofenceId == 'all')
+        ? FirebaseFirestore.instance.collection('employees')
+        : FirebaseFirestore.instance
+        .collection('employees')
+        .where('geofence_id', isEqualTo: selectedGeofenceId); // Firestore filter by geofence [1].
+
+    return employeesQuery.snapshots().asyncMap((empSnap) async {
+      final employees = empSnap.docs
+          .map((d) => {
+        'phone': d.id,
+        'name': (d.data()['name'] ?? d.id).toString(),
+      })
+          .toList();
+
+      if (employees.isEmpty) return <Map<String, dynamic>>[];
+
+      final dateRef = rtdb.ref('attendance/$dateKey'); // RTDB path for date [3].
+
+      final List<Map<String, dynamic>> rows = [];
+      await Future.wait(employees.map((e) async {
+        final phone = e['phone'] as String;
+        final name = e['name'] as String;
+        final snap = await dateRef.child(phone).get(); // Point read by key [3].
+
+        if (!snap.exists) {
+          // If you prefer to hide absences, comment this block.
+          rows.add({
+            'employeeName': name,
+            'employeeId': phone,
+            'data': {
+              'check_in': null,
+              'check_out': null,
+              'total_hours': 0.0,
+              'status': 'absent',
+              'name': name,
+            },
+          });
+          return;
+        }
+        final m = Map<String, dynamic>.from(snap.value as Map);
+        rows.add({
+          'employeeName': name,
+          'employeeId': phone,
+          'data': {
+            'check_in': m['check_in'],
+            'check_out': m['check_out'],
+            'total_hours': (m['total_hours'] is num)
+                ? (m['total_hours'] as num).toDouble()
+                : double.tryParse('${m['total_hours']}') ?? 0.0,
+            'status': (m['status'] ?? '').toString(),
+            'name': (m['name'] ?? name).toString(),
+          },
+        });
+      }));
+
+      rows.sort((a, b) => (a['employeeName'] as String).compareTo(b['employeeName'] as String));
+      return rows;
+    }); // Combining Firestore stream with RTDB reads keeps cross-db logic simple and efficient [4][5].
   }
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      decoration: BoxDecoration(
+      decoration: const BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: [
-            const Color(0xFF1A1A2E),
-            const Color(0xFF16213E),
-          ],
+          colors: [Color(0xFF1A1A2E), Color(0xFF16213E)],
         ),
       ),
       child: Column(
         children: [
-          // Header with filters
+          // Header / Filters
           Container(
             padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [
-                  const Color(0xFF0F3460),
-                  const Color(0xFF16213E),
-                ],
-              ),
-              borderRadius: const BorderRadius.only(
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(colors: [Color(0xFF0F3460), Color(0xFF16213E)]),
+              borderRadius: BorderRadius.only(
                 bottomLeft: Radius.circular(25),
                 bottomRight: Radius.circular(25),
               ),
@@ -196,30 +191,19 @@ class _AttendanceDashboardPageState extends State<AttendanceDashboardPage> {
             child: Column(
               children: [
                 Row(
-                  children: [
-                    Icon(
-                      Icons.analytics,
-                      color: const Color(0xFFE94560),
-                      size: 28,
-                    ),
-                    const SizedBox(width: 12),
+                  children: const [
+                    Icon(Icons.analytics, color: Color(0xFFE94560), size: 28),
+                    SizedBox(width: 12),
                     Text(
                       'Attendance Dashboard',
-                      style: TextStyle(
-                        fontSize: 24,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.white,
-                      ),
+                      style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: Colors.white),
                     ),
                   ],
                 ),
-
                 const SizedBox(height: 20),
-
-                // Date and Location Filters
                 Row(
                   children: [
-                    // Date Picker
+                    // Date picker
                     Expanded(
                       child: Container(
                         decoration: BoxDecoration(
@@ -231,35 +215,21 @@ class _AttendanceDashboardPageState extends State<AttendanceDashboardPage> {
                           color: Colors.transparent,
                           child: InkWell(
                             borderRadius: BorderRadius.circular(12),
-                            onTap: _selectDate,
+                            onTap: _pickDate,
                             child: Padding(
                               padding: const EdgeInsets.all(16),
                               child: Row(
                                 children: [
-                                  Icon(
-                                    Icons.calendar_today,
-                                    color: const Color(0xFFE94560),
-                                    size: 20,
-                                  ),
+                                  const Icon(Icons.calendar_today, color: Color(0xFFE94560), size: 20),
                                   const SizedBox(width: 12),
                                   Expanded(
                                     child: Column(
                                       crossAxisAlignment: CrossAxisAlignment.start,
                                       children: [
-                                        Text(
-                                          'Date',
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            color: Colors.white60,
-                                          ),
-                                        ),
+                                        const Text('Date', style: TextStyle(fontSize: 12, color: Colors.white60)),
                                         Text(
                                           DateFormat('dd MMM yyyy').format(selectedDate),
-                                          style: TextStyle(
-                                            fontSize: 14,
-                                            fontWeight: FontWeight.w600,
-                                            color: Colors.white,
-                                          ),
+                                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Colors.white),
                                         ),
                                       ],
                                     ),
@@ -271,10 +241,8 @@ class _AttendanceDashboardPageState extends State<AttendanceDashboardPage> {
                         ),
                       ),
                     ),
-
                     const SizedBox(width: 12),
-
-                    // Location Dropdown
+                    // Geofence dropdown
                     Expanded(
                       child: Material(
                         color: Colors.transparent,
@@ -289,35 +257,23 @@ class _AttendanceDashboardPageState extends State<AttendanceDashboardPage> {
                               value: selectedGeofenceId,
                               isExpanded: true,
                               dropdownColor: const Color(0xFF16213E),
-                              style: TextStyle(color: Colors.white),
-                              icon: Icon(Icons.arrow_drop_down, color: Colors.white60),
-                              onChanged: (String? newValue) {
-                                setState(() {
-                                  selectedGeofenceId = newValue!;
-                                });
-                              },
-                              items: geofenceOptions.map<DropdownMenuItem<String>>((String value) {
+                              style: const TextStyle(color: Colors.white),
+                              icon: const Icon(Icons.arrow_drop_down, color: Colors.white60),
+                              onChanged: (v) => setState(() => selectedGeofenceId = v ?? 'all'),
+                              items: geofenceOptions.map((id) {
                                 return DropdownMenuItem<String>(
-                                  value: value,
+                                  value: id,
                                   child: Padding(
                                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                                     child: Row(
                                       children: [
-                                        Icon(
-                                          Icons.location_on,
-                                          color: const Color(0xFFE94560),
-                                          size: 20,
-                                        ),
+                                        const Icon(Icons.location_on, color: Color(0xFFE94560), size: 20),
                                         const SizedBox(width: 12),
                                         Expanded(
                                           child: Text(
-                                            geofenceNames[value] ?? 'Unknown',
-                                            style: TextStyle(
-                                              fontSize: 14,
-                                              fontWeight: FontWeight.w600,
-                                              color: Colors.white,
-                                            ),
+                                            geofenceNames[id] ?? 'Unknown',
                                             overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Colors.white),
                                           ),
                                         ),
                                       ],
@@ -332,63 +288,30 @@ class _AttendanceDashboardPageState extends State<AttendanceDashboardPage> {
                     ),
                   ],
                 ),
-
-                // Add Debug Info Button (remove this in production)
-                const SizedBox(height: 10),
-                ElevatedButton(
-                  onPressed: _debugAttendanceData,
-                  child: Text('Debug Data'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.orange,
-                  ),
-                ),
               ],
             ),
           ),
 
           const SizedBox(height: 20),
 
-          // Statistics Cards
+          // Stats cards
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20),
             child: StreamBuilder<List<Map<String, dynamic>>>(
-              stream: _getAttendanceStream(),
-              builder: (context, snapshot) {
-                if (snapshot.hasError) {
-                  print('StreamBuilder error: ${snapshot.error}');
-                  return _buildStatsCards(0, 0, 0);
-                }
-
-                if (!snapshot.hasData) {
-                  return _buildStatsCards(0, 0, 0);
-                }
-
-                print('StreamBuilder: Found ${snapshot.data!.length} documents');
-
-                int totalEmployees = 0;
-                int presentCount = 0;
-                int absentCount = 0;
-
-                for (var record in snapshot.data!) {
-                  totalEmployees++;
-                  final data = record['data'] as Map<String, dynamic>;
-                  final status = data['status'] as String?;
-
-                  if (status == 'Present') {
-                    presentCount++;
-                  } else {
-                    absentCount++;
-                  }
-                }
-
-                return _buildStatsCards(presentCount, totalEmployees, absentCount);
+              stream: _attendanceStream(),
+              builder: (context, snap) {
+                final records = snap.data ?? <Map<String, dynamic>>[];
+                int total = records.length;
+                int present = records.where((r) => (r['data']['status'] ?? '').toString().toLowerCase() == 'present').length;
+                int absent = total - present;
+                return _statsRow(present: present, total: total, absent: absent);
               },
             ),
           ),
 
           const SizedBox(height: 20),
 
-          // Attendance Table
+          // Table
           Expanded(
             child: Container(
               margin: const EdgeInsets.symmetric(horizontal: 20),
@@ -396,194 +319,59 @@ class _AttendanceDashboardPageState extends State<AttendanceDashboardPage> {
                 gradient: LinearGradient(
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
-                  colors: [
-                    Colors.white.withOpacity(0.1),
-                    Colors.white.withOpacity(0.05),
-                  ],
+                  colors: [Colors.white.withOpacity(0.1), Colors.white.withOpacity(0.05)],
                 ),
                 borderRadius: BorderRadius.circular(20),
                 border: Border.all(color: Colors.white.withOpacity(0.1)),
               ),
               child: Column(
                 children: [
-                  // Table Header
                   Container(
                     padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
                       gradient: LinearGradient(
-                        colors: [
-                          const Color(0xFFE94560).withOpacity(0.2),
-                          Colors.transparent,
-                        ],
+                        colors: [const Color(0xFFE94560).withOpacity(0.2), Colors.transparent],
                       ),
-                      borderRadius: const BorderRadius.only(
-                        topLeft: Radius.circular(20),
-                        topRight: Radius.circular(20),
-                      ),
+                      borderRadius: const BorderRadius.only(topLeft: Radius.circular(20), topRight: Radius.circular(20)),
                     ),
-                    child: Row(
+                    child: const Row(
                       children: [
-                        Expanded(
-                          flex: 3,
-                          child: Text(
-                            'Employee',
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              color: Colors.white,
-                              fontSize: 16,
-                            ),
-                          ),
-                        ),
-                        Expanded(
-                          flex: 2,
-                          child: Text(
-                            'Check In',
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              color: Colors.white,
-                              fontSize: 16,
-                            ),
-                            textAlign: TextAlign.center,
-                          ),
-                        ),
-                        Expanded(
-                          flex: 2,
-                          child: Text(
-                            'Check Out',
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              color: Colors.white,
-                              fontSize: 16,
-                            ),
-                            textAlign: TextAlign.center,
-                          ),
-                        ),
-                        Expanded(
-                          flex: 2,
-                          child: Text(
-                            'Hours',
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              color: Colors.white,
-                              fontSize: 16,
-                            ),
-                            textAlign: TextAlign.center,
-                          ),
-                        ),
-                        Expanded(
-                          flex: 2,
-                          child: Text(
-                            'Status',
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              color: Colors.white,
-                              fontSize: 16,
-                            ),
-                            textAlign: TextAlign.center,
-                          ),
-                        ),
+                        Expanded(flex: 3, child: Text('Employee', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white, fontSize: 16))),
+                        Expanded(flex: 2, child: Text('Check In', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white, fontSize: 16))),
+                        Expanded(flex: 2, child: Text('Check Out', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white, fontSize: 16))),
+                        Expanded(flex: 2, child: Text('Hours', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white, fontSize: 16))),
+                        Expanded(flex: 2, child: Text('Status', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white, fontSize: 16))),
                       ],
                     ),
                   ),
-
-                  // Table Content
                   Expanded(
                     child: StreamBuilder<List<Map<String, dynamic>>>(
-                      stream: _getAttendanceStream(),
-                      builder: (context, snapshot) {
-                        if (snapshot.connectionState == ConnectionState.waiting) {
-                          return Center(
-                            child: CircularProgressIndicator(
-                              valueColor: AlwaysStoppedAnimation<Color>(
-                                const Color(0xFFE94560),
-                              ),
-                            ),
+                      stream: _attendanceStream(),
+                      builder: (context, snap) {
+                        if (snap.connectionState == ConnectionState.waiting) {
+                          return const Center(
+                            child: CircularProgressIndicator(valueColor: AlwaysStoppedAnimation<Color>(Color(0xFFE94560))),
                           );
                         }
-
-                        if (snapshot.hasError) {
-                          print('Table StreamBuilder error: ${snapshot.error}');
+                        final rows = snap.data ?? <Map<String, dynamic>>[];
+                        if (rows.isEmpty) {
                           return Center(
                             child: Column(
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
-                                Icon(
-                                  Icons.error,
-                                  size: 60,
-                                  color: Colors.red,
-                                ),
-                                const SizedBox(height: 16),
+                                const Icon(Icons.event_busy, size: 60, color: Colors.white30),
+                                const SizedBox(height: 12),
                                 Text(
-                                  'Error loading data',
-                                  style: TextStyle(
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.w500,
-                                    color: Colors.white60,
-                                  ),
-                                ),
-                                Text(
-                                  '${snapshot.error}',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: Colors.white,
-                                  ),
-                                  textAlign: TextAlign.center,
+                                  'No attendance for ${DateFormat('dd MMM yyyy').format(selectedDate)}',
+                                  style: const TextStyle(color: Colors.white70),
                                 ),
                               ],
                             ),
                           );
                         }
-
-                        print('Table: Found ${snapshot.data?.length ?? 0} documents');
-
-                        if (!snapshot.hasData || snapshot.data!.isEmpty) {
-                          return Center(
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(
-                                  Icons.event_busy,
-                                  size: 60,
-                                  color: Colors.white30,
-                                ),
-                                const SizedBox(height: 16),
-                                Text(
-                                  _isToday() ? 'No attendance records yet' : 'Holiday',
-                                  style: TextStyle(
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.w500,
-                                    color: Colors.white60,
-                                  ),
-                                ),
-                                Text(
-                                  _isToday()
-                                      ? 'Records will appear as employees check in'
-                                      : 'No attendance recorded for this date',
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    color: Colors.white,
-                                  ),
-                                  textAlign: TextAlign.center,
-                                ),
-                                const SizedBox(height: 16),
-                                Text(
-                                  'Looking for date: ${_formatDate(selectedDate)}',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: Colors.white38,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          );
-                        }
-
                         return ListView.builder(
-                          itemCount: snapshot.data!.length,
-                          itemBuilder: (context, index) {
-                            final attendanceRecord = snapshot.data![index];
-                            return _buildAttendanceRow(attendanceRecord, index);
-                          },
+                          itemCount: rows.length,
+                          itemBuilder: (context, i) => _attendanceRow(rows[i], i),
                         );
                       },
                     ),
@@ -599,89 +387,51 @@ class _AttendanceDashboardPageState extends State<AttendanceDashboardPage> {
     );
   }
 
-  Widget _buildStatsCards(int present, int total, int absent) {
+  Widget _statsRow({required int present, required int total, required int absent}) {
+    Widget card(String title, String value, Color color, IconData icon) {
+      return Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(colors: [color.withOpacity(0.1), color.withOpacity(0.05)]),
+          borderRadius: BorderRadius.circular(15),
+          border: Border.all(color: color.withOpacity(0.3)),
+        ),
+        child: Column(
+          children: [
+            Icon(icon, color: color, size: 24),
+            const SizedBox(height: 8),
+            Text(value, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: Colors.white)),
+            Text(title, style: const TextStyle(fontSize: 14, color: Colors.white70)),
+          ],
+        ),
+      );
+    }
+
     return Row(
       children: [
-        Expanded(
-          child: _buildStatCard(
-            'Present',
-            present.toString(),
-            const Color(0xFF28A745),
-            Icons.check_circle,
-          ),
-        ),
+        Expanded(child: card('Present', present.toString(), const Color(0xFF28A745), Icons.check_circle)),
         const SizedBox(width: 12),
-        Expanded(
-          child: _buildStatCard(
-            'Total',
-            total.toString(),
-            const Color(0xFFE94560),
-            Icons.people,
-          ),
-        ),
+        Expanded(child: card('Total', total.toString(), const Color(0xFFE94560), Icons.people)),
         const SizedBox(width: 12),
-        Expanded(
-          child: _buildStatCard(
-            'Absent',
-            absent.toString(),
-            const Color(0xFFDC3545),
-            Icons.cancel,
-          ),
-        ),
+        Expanded(child: card('Absent', absent.toString(), const Color(0xFFDC3545), Icons.cancel)),
       ],
     );
   }
 
-  Widget _buildStatCard(String title, String value, Color color, IconData icon) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [
-            color.withOpacity(0.1),
-            color.withOpacity(0.05),
-          ],
-        ),
-        borderRadius: BorderRadius.circular(15),
-        border: Border.all(color: color.withOpacity(0.3)),
-      ),
-      child: Column(
-        children: [
-          Icon(icon, color: color, size: 24),
-          const SizedBox(height: 8),
-          Text(
-            value,
-            style: TextStyle(
-              fontSize: 24,
-              fontWeight: FontWeight.bold,
-              color: Colors.white,
-            ),
-          ),
-          Text(
-            title,
-            style: TextStyle(
-              fontSize: 14,
-              color: Colors.white70,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildAttendanceRow(Map<String, dynamic> attendanceRecord, int index) {
+  Widget _attendanceRow(Map<String, dynamic> attendanceRecord, int index) {
     final data = attendanceRecord['data'] as Map<String, dynamic>;
-    final employeeName = attendanceRecord['employeeName'] as String;
-    final checkIn = data['check_in'] as Timestamp?;
-    final checkOut = data['check_out'] as Timestamp?;
-    final status = data['status'] as String? ?? 'Absent';
+    final employeeName = (attendanceRecord['employeeName'] ?? '').toString();
+    final checkInIso = data['check_in'] as String?;
+    final checkOutIso = data['check_out'] as String?;
+    final hours = (data['total_hours'] is num)
+        ? (data['total_hours'] as num).toDouble()
+        : double.tryParse('${data['total_hours']}') ?? 0.0;
+    final status = (data['status'] ?? 'absent').toString();
 
     return Container(
-      margin: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
-        color: index.isEven
-            ? Colors.white.withOpacity(0.05)
-            : Colors.transparent,
+        color: index.isEven ? Colors.white.withOpacity(0.05) : Colors.transparent,
         borderRadius: BorderRadius.circular(8),
       ),
       padding: const EdgeInsets.all(12),
@@ -694,31 +444,18 @@ class _AttendanceDashboardPageState extends State<AttendanceDashboardPage> {
                 Container(
                   width: 32,
                   height: 32,
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: [
-                        const Color(0xFFE94560),
-                        const Color(0xFFD63384),
-                      ],
-                    ),
+                  decoration: const BoxDecoration(
                     shape: BoxShape.circle,
+                    gradient: LinearGradient(colors: [Color(0xFFE94560), Color(0xFFD63384)]),
                   ),
-                  child: Icon(
-                    Icons.person,
-                    color: Colors.white,
-                    size: 16,
-                  ),
+                  child: const Icon(Icons.person, color: Colors.white, size: 16),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
                     employeeName,
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w500,
-                    ),
                     overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w500),
                   ),
                 ),
               ],
@@ -726,47 +463,29 @@ class _AttendanceDashboardPageState extends State<AttendanceDashboardPage> {
           ),
           Expanded(
             flex: 2,
-            child: Text(
-              _formatTime(checkIn),
-              style: TextStyle(color: Colors.white70, fontSize: 14),
-              textAlign: TextAlign.center,
-            ),
+            child: Text(_fmtIsoToTime(checkInIso), textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70, fontSize: 14)),
           ),
           Expanded(
             flex: 2,
-            child: Text(
-              _formatTime(checkOut),
-              style: TextStyle(color: Colors.white70, fontSize: 14),
-              textAlign: TextAlign.center,
-            ),
+            child: Text(_fmtIsoToTime(checkOutIso), textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70, fontSize: 14)),
           ),
           Expanded(
             flex: 2,
-            child: Text(
-              data['total_hours']?.toString() ?? '0',
-              style: TextStyle(color: Colors.white70, fontSize: 14),
-              textAlign: TextAlign.center,
-            ),
+            child: Text(hours.toStringAsFixed(2), textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70, fontSize: 14)),
           ),
           Expanded(
             flex: 2,
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
               decoration: BoxDecoration(
-                color: _getStatusColor(status).withOpacity(0.2),
+                color: _statusColor(status).withOpacity(0.2),
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: _getStatusColor(status).withOpacity(0.5),
-                ),
+                border: Border.all(color: _statusColor(status).withOpacity(0.5)),
               ),
               child: Text(
                 status,
-                style: TextStyle(
-                  color: _getStatusColor(status),
-                  fontSize: 12,
-                  fontWeight: FontWeight.bold,
-                ),
                 textAlign: TextAlign.center,
+                style: TextStyle(color: _statusColor(status), fontSize: 12, fontWeight: FontWeight.bold),
               ),
             ),
           ),
@@ -774,333 +493,4 @@ class _AttendanceDashboardPageState extends State<AttendanceDashboardPage> {
       ),
     );
   }
-
-  Color _getStatusColor(String status) {
-    switch (status.toLowerCase()) {
-      case 'present':
-        return const Color(0xFF28A745);
-      case 'absent':
-        return const Color(0xFFDC3545);
-      case 'late':
-        return const Color(0xFFFFC107);
-      default:
-        return Colors.white60;
-    }
-  }
-
-  // FIXED: Updated method to use document IDs instead of date field filtering
-  Stream<List<Map<String, dynamic>>> _getAttendanceStream() {
-    final dateString = _formatDate(selectedDate);
-    print('Getting attendance stream for date: $dateString');
-
-    // Get all employees first, then check their attendance for the specific date
-    return FirebaseFirestore.instance
-        .collection('employees')
-        .snapshots()
-        .asyncMap((employeesSnapshot) async {
-      List<Map<String, dynamic>> allAttendance = [];
-
-      for (var employeeDoc in employeesSnapshot.docs) {
-        try {
-          final employeeData = employeeDoc.data();
-          final employeeName = employeeData['name'] ?? 'Unknown';
-
-          // FIXED: Get attendance document by date as document ID
-          DocumentSnapshot attendanceDoc = await employeeDoc.reference
-              .collection('attendance')
-              .doc(dateString)
-              .get();
-
-          if (attendanceDoc.exists) {
-            final attendanceData = attendanceDoc.data() as Map<String, dynamic>;
-
-            // Apply geofence filter if not 'all'
-            if (selectedGeofenceId == 'all' ||
-                attendanceData['geofence_id'] == selectedGeofenceId) {
-
-              allAttendance.add({
-                'employeeName': employeeName,
-                'employeeId': employeeDoc.id,
-                'data': attendanceData,
-              });
-            }
-          }
-        } catch (e) {
-          print('Error getting attendance for employee ${employeeDoc.id}: $e');
-        }
-      }
-
-      return allAttendance;
-    });
-  }
-
-  bool _isToday() {
-    final today = DateTime.now();
-    return selectedDate.year == today.year &&
-        selectedDate.month == today.month &&
-        selectedDate.day == today.day;
-  }
 }
-
-
-/*import 'package:flutter/material.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
-
-class AttendanceDashboardPage extends StatefulWidget {
-  final String geofenceId;
-
-  const AttendanceDashboardPage({super.key, required this.geofenceId});
-
-  @override
-  State<AttendanceDashboardPage> createState() =>
-      _AttendanceDashboardPageState();
-}
-
-class _AttendanceDashboardPageState extends State<AttendanceDashboardPage> {
-  DateTime selectedDate = DateTime.now();
-
-  String _formatTime(Timestamp? timestamp) {
-    if (timestamp == null) return '-';
-    final date = timestamp.toDate().toLocal();
-    return '${date.hour}:${date.minute.toString().padLeft(2, '0')}';
-  }
-
-  String _dateKey(DateTime date) {
-    return "${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}";
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.black87,
-      body: SafeArea(
-        child: Column(
-          children: [
-            // Header with back + title
-            Padding(
-              padding: const EdgeInsets.all(8.0),
-              child: Row(
-                children: [
-                  IconButton(
-                    icon: const Icon(Icons.arrow_back, color: Colors.yellow),
-                    onPressed: () => Navigator.pop(context),
-                  ),
-                  Expanded(
-                    child: Center(
-                      child: Text(
-                        "LocationName",
-                        style:
-                        const TextStyle(color: Colors.white, fontSize: 20),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-            // 🔹 Summary Row (dynamic)
-            StreamBuilder<QuerySnapshot>(
-              stream: FirebaseFirestore.instance
-                  .collection('employees')
-                  .where('geofence_id', isEqualTo: widget.geofenceId)
-                  .snapshots(),
-              builder: (context, snap) {
-                if (!snap.hasData) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-
-                final employees = snap.data!.docs;
-                final total = employees.length;
-
-                return FutureBuilder<List<bool>>(
-                  future: Future.wait(employees.map((emp) async {
-                    final attDoc = await FirebaseFirestore.instance
-                        .collection('employees')
-                        .doc(emp.id)
-                        .collection('attendance')
-                        .doc(_dateKey(selectedDate))
-                        .get();
-
-                    if (attDoc.exists) {
-                      final data = attDoc.data() as Map<String, dynamic>?;
-                      return data != null && data['check_in'] != null;
-                    }
-                    return false;
-                  })),
-                  builder: (context, attSnap) {
-                    if (!attSnap.hasData) {
-                      return const Center(child: CircularProgressIndicator());
-                    }
-
-                    final presentCount =
-                        attSnap.data!.where((p) => p).length;
-                    final absentCount = total - presentCount;
-
-                    return Container(
-                      margin: const EdgeInsets.symmetric(
-                          horizontal: 16, vertical: 8),
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        border: Border.all(color: Colors.white),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceAround,
-                        children: [
-                          Column(
-                            children: [
-                              const Text("Present",
-                                  style: TextStyle(color: Colors.white)),
-                              Text("$presentCount",
-                                  style: const TextStyle(
-                                      color: Colors.yellow, fontSize: 18)),
-                            ],
-                          ),
-                          Column(
-                            children: [
-                              const Text("Total",
-                                  style: TextStyle(color: Colors.white)),
-                              Text("$total",
-                                  style: const TextStyle(
-                                      color: Colors.yellow, fontSize: 18)),
-                            ],
-                          ),
-                          Column(
-                            children: [
-                              const Text("Absent",
-                                  style: TextStyle(color: Colors.white)),
-                              Text("$absentCount",
-                                  style: const TextStyle(
-                                      color: Colors.yellow, fontSize: 18)),
-                            ],
-                          ),
-                        ],
-                      ),
-                    );
-                  },
-                );
-              },
-            ),
-
-            // Date Selector
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.yellow),
-                  onPressed: () async {
-                    DateTime? picked = await showDatePicker(
-                      context: context,
-                      initialDate: selectedDate,
-                      firstDate: DateTime(2022),
-                      lastDate: DateTime(2100),
-                    );
-                    if (picked != null) {
-                      setState(() {
-                        selectedDate = picked;
-                      });
-                    }
-                  },
-                  child: const Text("Select Date",
-                      style: TextStyle(color: Colors.black)),
-                ),
-                const SizedBox(width: 12),
-                Text(
-                  _dateKey(selectedDate),
-                  style: const TextStyle(color: Colors.white, fontSize: 16),
-                ),
-              ],
-            ),
-
-            const SizedBox(height: 8),
-
-            // 🔹 Optimized Table (attendance fetched once per employee)
-            Expanded(
-              child: StreamBuilder<QuerySnapshot>(
-                stream: FirebaseFirestore.instance
-                    .collection('employees')
-                    .where('geofence_id', isEqualTo: widget.geofenceId)
-                    .snapshots(),
-                builder: (context, snap) {
-                  if (!snap.hasData) {
-                    return const Center(child: CircularProgressIndicator());
-                  }
-
-                  final employees = snap.data!.docs;
-                  if (employees.isEmpty) {
-                    return const Center(
-                      child: Text('No employees assigned to this geofence',
-                          style: TextStyle(color: Colors.white)),
-                    );
-                  }
-
-                  return SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: DataTable(
-                      headingRowColor:
-                      MaterialStateProperty.all(Colors.amber),
-                      columns: const [
-                        DataColumn(label: Text("Name")),
-                        DataColumn(label: Text("Check In")),
-                        DataColumn(label: Text("Check Out")),
-                        DataColumn(label: Text("Total Hours")),
-                      ],
-                      rows: employees.map((employee) {
-                        final phone = employee.id;
-                        final name = employee['name'] ?? phone;
-
-                        return DataRow(
-                          cells: [
-                            DataCell(Text(name)),
-                            DataCell(
-                              FutureBuilder<DocumentSnapshot>(
-                                future: FirebaseFirestore.instance
-                                    .collection('employees')
-                                    .doc(phone)
-                                    .collection('attendance')
-                                    .doc(_dateKey(selectedDate))
-                                    .get(),
-                                builder: (context, attSnap) {
-                                  if (!attSnap.hasData ||
-                                      !attSnap.data!.exists) {
-                                    return const Text("-");
-                                  }
-                                  final att = attSnap.data!.data()
-                                  as Map<String, dynamic>;
-
-                                  final checkIn = _formatTime(
-                                      att['check_in'] as Timestamp?);
-                                  final checkOut = _formatTime(
-                                      att['check_out'] as Timestamp?);
-                                  final totalHours =
-                                      att['total_hours']?.toString() ?? "-";
-
-                                  return Row(
-                                    mainAxisAlignment:
-                                    MainAxisAlignment.spaceAround,
-                                    children: [
-                                      SizedBox(width: 70, child: Text(checkIn)),
-                                      SizedBox(width: 70, child: Text(checkOut)),
-                                      SizedBox(
-                                          width: 70, child: Text(totalHours)),
-                                    ],
-                                  );
-                                },
-                              ),
-                            ),
-                          ],
-                        );
-                      }).toList(),
-                    ),
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-*/
