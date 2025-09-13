@@ -182,17 +182,18 @@ class _AttendanceDashboardPageState extends State<AttendanceDashboardPage> {
           Container(
             padding: const EdgeInsets.all(20),
             decoration: const BoxDecoration(
-              gradient: LinearGradient(colors: [Color(0xFF0F3460), Color(0xFF16213E)]),
+              color: Color(0xFF0F3460), // solid fill instead of gradient
               borderRadius: BorderRadius.only(
                 bottomLeft: Radius.circular(25),
                 bottomRight: Radius.circular(25),
               ),
             ),
+
             child: Column(
               children: [
                 Row(
                   children: const [
-                    Icon(Icons.analytics, color: Color(0xFFE94560), size: 28),
+                    
                     SizedBox(width: 12),
                     Text(
                       'Attendance Dashboard',
@@ -316,14 +317,10 @@ class _AttendanceDashboardPageState extends State<AttendanceDashboardPage> {
             child: Container(
               margin: const EdgeInsets.symmetric(horizontal: 20),
               decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [Colors.white.withOpacity(0.1), Colors.white.withOpacity(0.05)],
-                ),
+                color: Colors.white.withOpacity(0.05), // flat bg
                 borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: Colors.white.withOpacity(0.1)),
               ),
+
               child: Column(
                 children: [
                   Container(
